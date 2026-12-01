@@ -1,0 +1,2 @@
+# Ignores input files so they aren't committed to the repo.
+*.txt
