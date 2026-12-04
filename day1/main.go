@@ -53,6 +53,8 @@ func input1() {
 	if err != nil {
 		panic("unable to read input1.txt")
 	}
+	defer f.Close()
+
 	s := bufio.NewScanner(f)
 	freqCounter := FreqCounter{}
 	for s.Scan() {
@@ -63,10 +65,12 @@ func input1() {
 		}
 		freqCounter.Insert(num)
 	}
+
 	err = s.Err()
 	if err != nil {
 		panic("scanner error: " + err.Error())
 	}
+
 	triple := freqCounter.GetTop(3)
 	fmt.Printf("Product of 3 most common IDs: %d\n", triple[0]*triple[1]*triple[2])
 }
@@ -77,6 +81,8 @@ func input2() {
 	if err != nil {
 		panic("unable to read input1.txt")
 	}
+	defer f.Close()
+
 	s := bufio.NewScanner(f)
 	freqCounter := FreqCounter{}
 	for s.Scan() {
@@ -87,10 +93,12 @@ func input2() {
 		}
 		freqCounter.Insert(num)
 	}
+
 	err = s.Err()
 	if err != nil {
 		panic("scanner error: " + err.Error())
 	}
+
 	triple := freqCounter.GetBottom(3)
 	fmt.Printf("Product of 3 least common IDs: %d\n", triple[0]*triple[1]*triple[2])
 }
