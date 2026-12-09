@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"fmt"
+	"log"
 	"os"
 	"slices"
 )
@@ -359,31 +360,69 @@ func validTile(tile byte, i, j int, grid [][]byte) bool {
 	right := j+1 < len(grid[0])
 	down := i+1 < len(grid)
 	up := i-1 >= 0
+
+	// Catchall conditionals.
+	other := true
 	switch tile {
 	case TileHorizontal:
 		if left && right {
-			return or(isDamaged, facesRight)(grid[i][j-1]) && or(isDamaged, facesLeft)(grid[i][j+1])
+			if up {
+				other = other && not(facesDown)(grid[i-1][j])
+			}
+			if down {
+				other = other && not(facesUp)(grid[i+1][j])
+			}
+			return other && or(isDamaged, facesRight)(grid[i][j-1]) && or(isDamaged, facesLeft)(grid[i][j+1])
 		}
 	case TileVertical:
 		if up && down {
-			return or(isDamaged, facesDown)(grid[i-1][j]) && or(isDamaged, facesUp)(grid[i+1][j])
+			if left {
+				other = other && not(facesRight)(grid[i][j-1])
+			}
+			if right {
+				other = other && not(facesLeft)(grid[i][j+1])
+			}
+			return other && or(isDamaged, facesDown)(grid[i-1][j]) && or(isDamaged, facesUp)(grid[i+1][j])
 		}
 	case TileDLCorner:
 		if down && left {
-			return or(isDamaged, facesRight)(grid[i][j-1]) && or(isDamaged, facesUp)(grid[i+1][j])
+			if right {
+				other = other && not(facesLeft)(grid[i][j+1])
+			}
+			if up {
+				other = other && not(facesDown)(grid[i-1][j])
+			}
+			return other && or(isDamaged, facesRight)(grid[i][j-1]) && or(isDamaged, facesUp)(grid[i+1][j])
 		}
 	case TileDRCorner:
 		if down && right {
-			return or(isDamaged, facesLeft)(grid[i][j+1]) && or(isDamaged, facesUp)(grid[i+1][j])
+			if left {
+				other = other && not(facesRight)(grid[i][j-1])
+			}
+			if up {
+				other = other && not(facesDown)(grid[i-1][j])
+			}
+			return other && or(isDamaged, facesLeft)(grid[i][j+1]) && or(isDamaged, facesUp)(grid[i+1][j])
 		}
 	case TileULCorner:
 		if up && left {
-			return or(isDamaged, facesRight)(grid[i][j-1]) && or(isDamaged, facesDown)(grid[i-1][j])
+			if right {
+				other = other && not(facesLeft)(grid[i][j+1])
+			}
+			if down {
+				other = other && not(facesUp)(grid[i+1][j])
+			}
+			return other && or(isDamaged, facesRight)(grid[i][j-1]) && or(isDamaged, facesDown)(grid[i-1][j])
 		}
 	case TileURCorner:
 		if up && right {
-			fmt.Println(i, j+1)
-			return or(isDamaged, facesLeft)(grid[i][j+1]) && or(isDamaged, facesDown)(grid[i-1][j])
+			if left {
+				other = other && not(facesRight)(grid[i][j-1])
+			}
+			if down {
+				other = other && not(facesUp)(grid[i+1][j])
+			}
+			return other && or(isDamaged, facesLeft)(grid[i][j+1]) && or(isDamaged, facesDown)(grid[i-1][j])
 		}
 	}
 	return false
@@ -398,7 +437,6 @@ func fillGrid(grid [][]byte) [][]byte {
 	idxHistory := make([]int, 0, 256)
 	idx := 0
 	n, m := len(grid), len(grid[0])
-	// Maybe different check.
 	for idx < n*m {
 		// Find next candidate.
 		for idx < n*m && solved[idx/m][idx%m] != TileDamaged {
@@ -431,6 +469,10 @@ func fillGrid(grid [][]byte) [][]byte {
 
 		// If no valid move found, pop from history and delete the trys from tileIdx.
 		if tileIdx >= len(possibleTiles) {
+			if len(idxHistory) == 0 {
+				log.Fatalf("Got here :/\ni: %d j: %d", idx/m, idx%m)
+			}
+
 			popped := idxHistory[len(idxHistory)-1]
 			idxHistory = idxHistory[:len(idxHistory)-1]
 			delete(placedTile, idx)
@@ -450,24 +492,25 @@ func isSmallLooped(i, j int, grid [][]byte) bool {
 	lastMove := ' ' // 'l', 'r', 'u', 'd'
 	switch grid[i][j] {
 	case TileDLCorner, TileULCorner, TileHorizontal:
-		lastMove = 'l'
-	case TileURCorner, TileVertical:
-		lastMove = 'u'
-	case TileDRCorner:
 		lastMove = 'r'
+	case TileURCorner, TileVertical:
+		lastMove = 'd'
+	case TileDRCorner:
+		lastMove = 'l'
 	}
 
-	seen := make([]bool, len(grid)*len(grid[0]))
-	moves := 1
-	for 0 < i && i < len(grid) && 0 < j && j < len(grid[0]) && !seen[i*len(grid[0])+j] {
+	seen := make(map[int]bool)
+	n, m := len(grid), len(grid[0])
+	moves := 0
+	for 0 <= i && i < n && 0 <= j && j < m && !seen[i*m+j] {
 		moves += 1
-		seen[i*len(grid[0])+j] = true
+		seen[i*m+j] = true
 		// Incomplete or ran into wall.
 		if grid[i][j] == TileDamaged || grid[i][j] == TileObstructed {
 			return false
 		}
 		switch lastMove {
-		case 'l':
+		case 'r':
 			switch grid[i][j] {
 			case TileHorizontal:
 				j += 1
@@ -481,7 +524,7 @@ func isSmallLooped(i, j int, grid [][]byte) bool {
 				return false
 			}
 
-		case 'r':
+		case 'l':
 			switch grid[i][j] {
 			case TileHorizontal:
 				j -= 1
@@ -495,10 +538,10 @@ func isSmallLooped(i, j int, grid [][]byte) bool {
 				return false
 			}
 
-		case 'u':
+		case 'd':
 			switch grid[i][j] {
 			case TileVertical:
-				i -= 1
+				i += 1
 			case TileULCorner:
 				j -= 1
 				lastMove = 'l'
@@ -509,10 +552,10 @@ func isSmallLooped(i, j int, grid [][]byte) bool {
 				return false
 			}
 
-		case 'd':
+		case 'u':
 			switch grid[i][j] {
 			case TileVertical:
-				i += 1
+				i -= 1
 			case TileDLCorner:
 				j -= 1
 				lastMove = 'l'
@@ -525,7 +568,16 @@ func isSmallLooped(i, j int, grid [][]byte) bool {
 		}
 	}
 	// Made a loop, so check size.
-	return moves < len(seen)
+	// Also need to consider obstacles... duh.
+	obstructed := 0
+	for i := range grid {
+		for j := range grid[0] {
+			if grid[i][j] == TileObstructed {
+				obstructed += 1
+			}
+		}
+	}
+	return moves < n*m-obstructed
 }
 
 func calcTime(grid [][]byte) uint64 {
@@ -601,4 +653,25 @@ func part1() {
 	fmt.Printf("Total time to print solved grid: %d\n", time)
 }
 
-func part2() {}
+func part2() {
+	f, err := os.Open("input.txt")
+	if err != nil {
+		panic(err)
+	}
+	defer f.Close()
+
+	grid := make([][]byte, 0, 256)
+	scanner := bufio.NewScanner(f)
+	for scanner.Scan() {
+		byteLine := scanner.Bytes()
+		grid = append(grid, slices.Clone(byteLine))
+	}
+
+	if err := scanner.Err(); err != nil {
+		panic(err)
+	}
+
+	solved := fillGrid(grid)
+	time := calcTime(solved)
+	fmt.Printf("Total time to print filled grid: %d\n", time)
+}
