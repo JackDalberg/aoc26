@@ -13,17 +13,15 @@ func main() {
 	part2()
 }
 
-type TileType byte
-
 const (
-	TileObstructed TileType = '#'
-	TileDamaged    TileType = '.'
-	TileVertical   TileType = '|'
-	TileHorizontal TileType = '-'
-	TileDRCorner   TileType = 'F'
-	TileDLCorner   TileType = '7'
-	TileURCorner   TileType = 'L'
-	TileULCorner   TileType = 'J'
+	TileObstructed = '#'
+	TileDamaged    = '.'
+	TileVertical   = '|'
+	TileHorizontal = '-'
+	TileDRCorner   = 'F'
+	TileDLCorner   = '7'
+	TileURCorner   = 'L'
+	TileULCorner   = 'J'
 )
 
 var tileMs = map[byte]uint64{
@@ -38,20 +36,75 @@ var tileMs = map[byte]uint64{
 }
 
 type Rule interface {
-	apply(i, j int, grid [][]byte) int
+	apply(i, j int, grid [][]byte) (changed bool)
 }
 
-type Pred func(byte) bool
+type (
+	Pred    func(byte) bool
+	PosPred func(i, j int, grid [][]byte) bool
+)
 
-// Interior rules.
-type interiorRule struct {
-	place      TileType
-	l, r, u, d Pred
+// neighborRule uses relative neighbors only.
+type neighborRule struct {
+	replace        byte
+	l, r, u, d     Pred
+	ul, dl, ur, dr Pred
+}
+
+// posRule uses position explicitly.
+type posRule struct {
+	// p must check it own bounds.
+	pred PosPred
+}
+
+func (p *posRule) apply(i, j int, grid [][]byte) bool {
+	return p.pred(i, j, grid)
+}
+
+func (n *neighborRule) apply(i, j int, grid [][]byte) bool {
+	change := true
+	if n.l != nil {
+		change = change && n.l(grid[i][j-1])
+	}
+	if n.r != nil {
+		change = change && n.r(grid[i][j+1])
+	}
+	if n.u != nil {
+		change = change && n.u(grid[i-1][j])
+	}
+	if n.d != nil {
+		change = change && n.d(grid[i+1][j])
+	}
+	if change {
+		grid[i][j] = n.replace
+		return true
+	}
+	return false
+}
+
+func (n *neighborRule) padding() (int, int, int, int) {
+	l := 0
+	if n.l != nil || n.dl != nil || n.ul != nil {
+		l = 1
+	}
+	r := 0
+	if n.r != nil || n.dr != nil || n.ur != nil {
+		r = 1
+	}
+	u := 0
+	if n.u != nil || n.ur != nil || n.ul != nil {
+		u = 1
+	}
+	d := 0
+	if n.d != nil || n.dr != nil || n.dl != nil {
+		d = 1
+	}
+	return l, r, u, d
 }
 
 func facesUp(b byte) bool {
 	switch b {
-	case byte(TileURCorner), byte(TileULCorner), byte(TileVertical):
+	case TileURCorner, TileULCorner, TileVertical:
 		return true
 	default:
 		return false
@@ -60,7 +113,7 @@ func facesUp(b byte) bool {
 
 func facesDown(b byte) bool {
 	switch b {
-	case byte(TileDRCorner), byte(TileDLCorner), byte(TileVertical):
+	case TileDRCorner, TileDLCorner, TileVertical:
 		return true
 	default:
 		return false
@@ -69,7 +122,7 @@ func facesDown(b byte) bool {
 
 func facesLeft(b byte) bool {
 	switch b {
-	case byte(TileDLCorner), byte(TileULCorner), byte(TileHorizontal):
+	case TileDLCorner, TileULCorner, TileHorizontal:
 		return true
 	default:
 		return false
@@ -78,7 +131,7 @@ func facesLeft(b byte) bool {
 
 func facesRight(b byte) bool {
 	switch b {
-	case byte(TileDRCorner), byte(TileURCorner), byte(TileHorizontal):
+	case TileDRCorner, TileURCorner, TileHorizontal:
 		return true
 	default:
 		return false
@@ -86,11 +139,11 @@ func facesRight(b byte) bool {
 }
 
 func isObstructed(b byte) bool {
-	return b == byte(TileObstructed)
+	return b == TileObstructed
 }
 
 func isDamaged(b byte) bool {
-	return b == byte(TileDamaged)
+	return b == TileDamaged
 }
 
 func or(op1, op2 Pred) Pred {
@@ -111,132 +164,368 @@ func and(op1, op2 Pred) Pred {
 	}
 }
 
-func cornerRules() []interiorRule {
-	r := []interiorRule{
+func cornerRules() []neighborRule {
+	r := []neighborRule{
 		// Constrained by 2 connections.
-		{place: TileDLCorner, l: facesRight, d: facesUp},
-		{place: TileDRCorner, r: facesLeft, d: facesUp},
-		{place: TileULCorner, l: facesRight, u: facesDown},
-		{place: TileURCorner, r: facesLeft, u: facesDown},
+		{replace: TileDLCorner, l: facesRight, d: facesUp},
+		{replace: TileDRCorner, r: facesLeft, d: facesUp},
+		{replace: TileULCorner, l: facesRight, u: facesDown},
+		{replace: TileURCorner, r: facesLeft, u: facesDown},
 		// Constrained by single connection.
 		{
-			place: TileDLCorner,
-			u:     and(not(isDamaged), or(isObstructed, not(facesDown))),
-			r:     and(not(isDamaged), or(isObstructed, not(facesLeft))),
-			d:     facesUp,
+			replace: TileDLCorner,
+			u:       and(not(isDamaged), or(isObstructed, not(facesDown))),
+			r:       and(not(isDamaged), or(isObstructed, not(facesLeft))),
 		},
 		{
-			place: TileDLCorner,
-			u:     and(not(isDamaged), or(isObstructed, not(facesDown))),
-			r:     and(not(isDamaged), or(isObstructed, not(facesLeft))),
-			l:     facesRight,
+			replace: TileDRCorner,
+			u:       and(not(isDamaged), or(isObstructed, not(facesDown))),
+			l:       and(not(isDamaged), or(isObstructed, not(facesRight))),
 		},
 		{
-			place: TileDRCorner,
-			u:     and(not(isDamaged), or(isObstructed, not(facesDown))),
-			l:     and(not(isDamaged), or(isObstructed, not(facesRight))),
-			d:     facesUp,
+			replace: TileULCorner,
+			d:       and(not(isDamaged), or(isObstructed, not(facesUp))),
+			r:       and(not(isDamaged), or(isObstructed, not(facesLeft))),
 		},
 		{
-			place: TileDRCorner,
-			u:     and(not(isDamaged), or(isObstructed, not(facesDown))),
-			l:     and(not(isDamaged), or(isObstructed, not(facesRight))),
-			r:     facesLeft,
-		},
-		{
-			place: TileULCorner,
-			d:     and(not(isDamaged), or(isObstructed, not(facesUp))),
-			r:     and(not(isDamaged), or(isObstructed, not(facesLeft))),
-			u:     facesDown,
-		},
-		{
-			place: TileULCorner,
-			d:     and(not(isDamaged), or(isObstructed, not(facesUp))),
-			r:     and(not(isDamaged), or(isObstructed, not(facesLeft))),
-			l:     facesRight,
-		},
-		{
-			place: TileURCorner,
-			d:     and(not(isDamaged), or(isObstructed, not(facesUp))),
-			l:     and(not(isDamaged), or(isObstructed, not(facesRight))),
-			u:     facesDown,
-		},
-		{
-			place: TileURCorner,
-			d:     and(not(isDamaged), or(isObstructed, not(facesUp))),
-			l:     and(not(isDamaged), or(isObstructed, not(facesRight))),
-			r:     facesLeft,
+			replace: TileURCorner,
+			d:       and(not(isDamaged), or(isObstructed, not(facesUp))),
+			l:       and(not(isDamaged), or(isObstructed, not(facesRight))),
 		},
 	}
 	return r
 }
 
-func horizontalRules() []interiorRule {
-	r := []interiorRule{
+func horizontalRules() []neighborRule {
+	r := []neighborRule{
 		{l: facesRight, r: facesLeft},
 		// Constrained by single connection.
 		{
 			u: and(not(isDamaged), or(isObstructed, not(facesDown))),
 			d: and(not(isDamaged), or(isObstructed, not(facesUp))),
-			l: facesRight,
-		},
-		{
-			u: and(not(isDamaged), or(isObstructed, not(facesDown))),
-			d: and(not(isDamaged), or(isObstructed, not(facesUp))),
-			r: facesLeft,
 		},
 	}
 	for i := range r {
-		r[i].place = TileHorizontal
+		r[i].replace = TileHorizontal
 	}
 	return r
 }
 
-func verticalRules() []interiorRule {
-	r := []interiorRule{
+func verticalRules() []neighborRule {
+	r := []neighborRule{
 		{u: facesDown, d: facesUp},
 		// Constrained by single connection.
 		{
 			l: and(not(isDamaged), or(isObstructed, not(facesRight))),
 			r: and(not(isDamaged), or(isObstructed, not(facesLeft))),
-			u: facesDown,
-		},
-		{
-			l: and(not(isDamaged), or(isObstructed, not(facesRight))),
-			r: and(not(isDamaged), or(isObstructed, not(facesLeft))),
-			d: facesUp,
 		},
 	}
 	for i := range r {
-		r[i].place = TileVertical
+		r[i].replace = TileVertical
 	}
 	return r
 }
 
-func edgeRules() []Rule {
-	r := []Rule{}
+func edgeRules() []posRule {
+	r := []posRule{
+		// Place corner if on edge and blocked along from a direction.
+		{pred: func(i, j int, grid [][]byte) bool {
+			if i == 0 {
+				// Abs corners.
+				if j == 0 {
+					grid[i][j] = TileDRCorner
+					return true
+				}
+				if j == len(grid[0])-1 {
+					grid[i][j] = TileDLCorner
+					return true
+				}
+				// Relative corner.
+				if and(not(isDamaged), or(isObstructed, not(facesLeft)))(grid[i][j+1]) {
+					grid[i][j] = TileDLCorner
+					return true
+				}
+				if and(not(isDamaged), or(isObstructed, not(facesRight)))(grid[i][j-1]) {
+					grid[i][j] = TileDRCorner
+					return true
+				}
+				// Must follow edge.
+				if and(not(isDamaged), or(isObstructed, not(facesUp)))(grid[i+1][j]) {
+					grid[i][j] = TileHorizontal
+					return true
+				}
+			}
+			if i == len(grid)-1 {
+				// Abs corners.
+				if j == 0 {
+					grid[i][j] = TileURCorner
+					return true
+				}
+				if j == len(grid[0])-1 {
+					grid[i][j] = TileULCorner
+					return true
+				}
+				// Relative corner.
+				if and(not(isDamaged), or(isObstructed, not(facesLeft)))(grid[i][j+1]) {
+					grid[i][j] = TileULCorner
+					return true
+				}
+				if and(not(isDamaged), or(isObstructed, not(facesRight)))(grid[i][j-1]) {
+					grid[i][j] = TileURCorner
+					return true
+				}
+				// Must follow edge.
+				if and(not(isDamaged), or(isObstructed, not(facesDown)))(grid[i-1][j]) {
+					grid[i][j] = TileHorizontal
+					return true
+				}
+			}
+			if j == 0 {
+				// Relative corner.
+				if and(not(isDamaged), or(isObstructed, not(facesDown)))(grid[i-1][j]) {
+					grid[i][j] = TileDRCorner
+					return true
+				}
+				if and(not(isDamaged), or(isObstructed, not(facesUp)))(grid[i+1][j]) {
+					grid[i][j] = TileURCorner
+					return true
+				}
+				// Must follow edge.
+				if and(not(isDamaged), or(isObstructed, not(facesLeft)))(grid[i][j+1]) {
+					grid[i][j] = TileVertical
+					return true
+				}
+			}
+			if j == len(grid[0])-1 {
+				// Relative corner.
+				if and(not(isDamaged), or(isObstructed, not(facesDown)))(grid[i-1][j]) {
+					grid[i][j] = TileDLCorner
+					return true
+				}
+				if and(not(isDamaged), or(isObstructed, not(facesUp)))(grid[i+1][j]) {
+					grid[i][j] = TileULCorner
+					return true
+				}
+				// Must follow edge.
+				if and(not(isDamaged), or(isObstructed, not(facesRight)))(grid[i][j-1]) {
+					grid[i][j] = TileVertical
+					return true
+				}
+			}
+			return false
+		}},
+	}
 	return r
 }
 
-func padding(rule interiorRule) (int, int, int, int) {
-	l := 0
-	if rule.l != nil {
-		l = 1
+// First, try iterative approach.
+func solveGrid(grid [][]byte) [][]byte {
+	interiorRules := append(cornerRules(), append(verticalRules(), horizontalRules()...)...)
+	edgeRules := edgeRules()
+	changed := true
+	for changed {
+		changed = false
+		// Try edge rules.
+		for _, rule := range edgeRules {
+			for i := range grid {
+				for j := range grid[0] {
+					if grid[i][j] != byte(TileDamaged) {
+						continue
+					}
+					changed = changed || rule.apply(i, j, grid)
+				}
+			}
+		}
+
+		// Try interior rules.
+		for _, rule := range interiorRules {
+			lPad, rPad, uPad, dPad := rule.padding()
+			for i := uPad; i < len(grid)-dPad; i++ {
+				for j := lPad; j < len(grid[0])-rPad; j++ {
+					if grid[i][j] != byte(TileDamaged) {
+						continue
+					}
+					changed = changed || rule.apply(i, j, grid)
+				}
+			}
+		}
 	}
-	r := 0
-	if rule.r != nil {
-		r = 1
+	return grid
+}
+
+func validTile(tile byte, i, j int, grid [][]byte) bool {
+	// Inbounds check.
+	left := j-1 >= 0
+	right := j+1 < len(grid[0])
+	down := i+1 < len(grid)
+	up := i-1 >= 0
+	switch tile {
+	case TileHorizontal:
+		if left && right {
+			return or(isDamaged, facesRight)(grid[i][j-1]) && or(isDamaged, facesLeft)(grid[i][j+1])
+		}
+	case TileVertical:
+		if up && down {
+			return or(isDamaged, facesDown)(grid[i-1][j]) && or(isDamaged, facesUp)(grid[i+1][j])
+		}
+	case TileDLCorner:
+		if down && left {
+			return or(isDamaged, facesRight)(grid[i][j-1]) && or(isDamaged, facesUp)(grid[i+1][j])
+		}
+	case TileDRCorner:
+		if down && right {
+			return or(isDamaged, facesLeft)(grid[i][j+1]) && or(isDamaged, facesUp)(grid[i+1][j])
+		}
+	case TileULCorner:
+		if up && left {
+			return or(isDamaged, facesRight)(grid[i][j-1]) && or(isDamaged, facesDown)(grid[i-1][j])
+		}
+	case TileURCorner:
+		if up && right {
+			fmt.Println(i, j+1)
+			return or(isDamaged, facesLeft)(grid[i][j+1]) && or(isDamaged, facesDown)(grid[i-1][j])
+		}
 	}
-	u := 0
-	if rule.u != nil {
-		u = 1
+	return false
+}
+
+func fillGrid(grid [][]byte) [][]byte {
+	// Get to solved state from part 1.
+	solved := solveGrid(grid)
+
+	possibleTiles := []byte{TileHorizontal, TileVertical, TileDLCorner, TileDRCorner, TileULCorner, TileURCorner}
+	placedTile := make(map[int]int, 256)
+	idxHistory := make([]int, 0, 256)
+	idx := 0
+	n, m := len(grid), len(grid[0])
+	// Maybe different check.
+	for idx < n*m {
+		// Find next candidate.
+		for idx < n*m && solved[idx/m][idx%m] != TileDamaged {
+			idx += 1
+		}
+
+		if idx >= n*m {
+			continue
+		}
+
+		tileIdx := 0
+		if i, ok := placedTile[idx]; ok {
+			tileIdx = i + 1
+		}
+		for tileIdx < len(possibleTiles) {
+			// Add to idx history if valid.
+			if validTile(possibleTiles[tileIdx], idx/m, idx%m, solved) {
+				solved[idx/m][idx%m] = possibleTiles[tileIdx]
+				if isSmallLooped(idx/m, idx%m, solved) {
+					solved[idx/m][idx%m] = TileDamaged
+					tileIdx += 1
+					continue
+				}
+				placedTile[idx] = tileIdx
+				idxHistory = append(idxHistory, idx)
+				break
+			}
+			tileIdx += 1
+		}
+
+		// If no valid move found, pop from history and delete the trys from tileIdx.
+		if tileIdx >= len(possibleTiles) {
+			popped := idxHistory[len(idxHistory)-1]
+			idxHistory = idxHistory[:len(idxHistory)-1]
+			delete(placedTile, idx)
+			// Reset tile.
+			solved[popped/m][popped%m] = TileDamaged
+			idx = popped
+			continue
+		}
+
 	}
-	d := 0
-	if rule.d != nil {
-		d = 1
+	return solved
+}
+
+// Rertuns true is forms a loop smaller than the entire grid.
+func isSmallLooped(i, j int, grid [][]byte) bool {
+	// Set lastMove to any valid direction.
+	lastMove := ' ' // 'l', 'r', 'u', 'd'
+	switch grid[i][j] {
+	case TileDLCorner, TileULCorner, TileHorizontal:
+		lastMove = 'l'
+	case TileURCorner, TileVertical:
+		lastMove = 'u'
+	case TileDRCorner:
+		lastMove = 'r'
 	}
 
-	return l, r, u, d
+	seen := make([]bool, len(grid)*len(grid[0]))
+	moves := 1
+	for 0 < i && i < len(grid) && 0 < j && j < len(grid[0]) && !seen[i*len(grid[0])+j] {
+		moves += 1
+		seen[i*len(grid[0])+j] = true
+		// Incomplete or ran into wall.
+		if grid[i][j] == TileDamaged || grid[i][j] == TileObstructed {
+			return false
+		}
+		switch lastMove {
+		case 'l':
+			switch grid[i][j] {
+			case TileHorizontal:
+				j += 1
+			case TileDLCorner:
+				i += 1
+				lastMove = 'd'
+			case TileULCorner:
+				i -= 1
+				lastMove = 'u'
+			default:
+				return false
+			}
+
+		case 'r':
+			switch grid[i][j] {
+			case TileHorizontal:
+				j -= 1
+			case TileDRCorner:
+				i += 1
+				lastMove = 'd'
+			case TileURCorner:
+				i -= 1
+				lastMove = 'u'
+			default:
+				return false
+			}
+
+		case 'u':
+			switch grid[i][j] {
+			case TileVertical:
+				i -= 1
+			case TileULCorner:
+				j -= 1
+				lastMove = 'l'
+			case TileURCorner:
+				j += 1
+				lastMove = 'r'
+			default:
+				return false
+			}
+
+		case 'd':
+			switch grid[i][j] {
+			case TileVertical:
+				i += 1
+			case TileDLCorner:
+				j -= 1
+				lastMove = 'l'
+			case TileDRCorner:
+				j += 1
+				lastMove = 'r'
+			default:
+				return false
+			}
+		}
+	}
+	// Made a loop, so check size.
+	return moves < len(seen)
 }
 
 func calcTime(grid [][]byte) uint64 {
@@ -247,81 +536,10 @@ func calcTime(grid [][]byte) uint64 {
 			if ms == 0 {
 				continue
 			}
-			total += uint64(i+(1000*j)) * ms
+			total += uint64(1+i+(1000*j)) * ms
 		}
 	}
 	return total
-}
-
-// First, try iterative approach.
-func solveGrid(grid [][]byte) [][]byte {
-	interiorRules := append(cornerRules(), append(verticalRules(), horizontalRules()...)...)
-	edgeRules := edgeRules()
-	changed := 1
-	for changed > 0 {
-		changed = 0
-		// Try edge rules.
-		for _, rule := range edgeRules {
-			for i := range grid {
-				for j := range grid[0] {
-					if grid[i][j] != byte(TileDamaged) {
-						continue
-					}
-					changed += rule.apply(i, j, grid)
-				}
-			}
-		}
-
-		// Try interior rules.
-		for _, rule := range interiorRules {
-			lPad, rPad, uPad, dPad := padding(rule)
-			for i := uPad; i < len(grid)-dPad; i++ {
-				for j := lPad; j < len(grid[0])-rPad; j++ {
-					if grid[i][j] != byte(TileDamaged) {
-						continue
-					}
-					place := true
-					if rule.l != nil {
-						place = place && rule.l(grid[i][j-1])
-					}
-					if rule.r != nil {
-						place = place && rule.r(grid[i][j+1])
-					}
-					if rule.u != nil {
-						place = place && rule.u(grid[i-1][j])
-					}
-					if rule.d != nil {
-						place = place && rule.d(grid[i+1][j])
-					}
-					if place {
-						grid[i][j] = byte(rule.place)
-						changed += 1
-					}
-				}
-			}
-		}
-	}
-	return grid
-}
-
-func solveRows(grid [][]byte) int {
-	changed := 0
-	for i := range grid {
-		for j := 1; j < len(grid[0])-1; j++ {
-			if grid[i][j] != byte(TileDamaged) {
-				continue
-			}
-			if !facesRight(grid[i][j-1]) {
-				continue
-			}
-			if !facesLeft(grid[i][j+1]) {
-				continue
-			}
-			grid[i][j] = byte(TileHorizontal)
-			changed += 1
-		}
-	}
-	return changed
 }
 
 func partTest() {
@@ -342,7 +560,7 @@ func partTest() {
 		panic(err)
 	}
 
-	solved := solveGrid(grid)
+	solved := fillGrid(grid)
 	time := calcTime(solved)
 	fmt.Printf("Total time to print solved grid: %d\n", time)
 	fmt.Printf("Diff:     \tMine:     \tTrue:\n")
@@ -360,5 +578,27 @@ func partTest() {
 	}
 }
 
-func part1() {}
+func part1() {
+	f, err := os.Open("input.txt")
+	if err != nil {
+		panic(err)
+	}
+	defer f.Close()
+
+	grid := make([][]byte, 0, 256)
+	scanner := bufio.NewScanner(f)
+	for scanner.Scan() {
+		byteLine := scanner.Bytes()
+		grid = append(grid, slices.Clone(byteLine))
+	}
+
+	if err := scanner.Err(); err != nil {
+		panic(err)
+	}
+
+	solved := solveGrid(grid)
+	time := calcTime(solved)
+	fmt.Printf("Total time to print solved grid: %d\n", time)
+}
+
 func part2() {}
